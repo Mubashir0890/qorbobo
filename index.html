@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Qorbobo ovi</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#cfe8ff;touch-action:none;font-family:sans-serif;-webkit-user-select:none;user-select:none}
+  #info{position:fixed;top:8px;left:8px;right:8px;color:#123;font-size:14px;pointer-events:none;z-index:5}
+  #joy{position:fixed;left:30px;bottom:30px;width:140px;height:140px;border-radius:50%;background:rgba(0,0,0,.18);border:2px solid rgba(255,255,255,.6);z-index:5;touch-action:none}
+  #knob{position:absolute;left:45px;top:45px;width:50px;height:50px;border-radius:50%;background:rgba(255,255,255,.9)}
+</style>
+</head>
+<body>
+<div id="info">Yuklanmoqda...</div>
+<div id="joy"><div id="knob"></div></div>
+
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+
+const info = document.getElementById('info');
+const say = t => info.textContent = t;
+
+// ---------- Sahna ----------
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xcfe8ff);
+scene.fog = new THREE.Fog(0xcfe8ff, 20, 80);
+
+const cam = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 200);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 1.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+sun.position.set(10, 20, 10);
+sun.castShadow = true;
+sun.shadow.camera.left = -15; sun.shadow.camera.right = 15;
+sun.shadow.camera.top = 15; sun.shadow.camera.bottom = -15;
+scene.add(sun);
+
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(500, 500),
+  new THREE.MeshStandardMaterial({ color: 0xffffff })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+addEventListener('resize', () => {
+  cam.aspect = innerWidth / innerHeight;
+  cam.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ---------- Odam va animatsiyalar ----------
+const loader = new FBXLoader();
+let player, mixer, cur;
+const act = {};
+
+function loadFBX(name) {
+  return new Promise((res, rej) => loader.load(name, res, undefined, () => rej(new Error(name + ' topilmadi'))));
+}
+
+(async () => {
+  try {
+    say('idle.fbx yuklanmoqda...');
+    const idle = await loadFBX('idle.fbx');
+    idle.scale.setScalar(0.01);
+    idle.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+    scene.add(idle);
+    player = idle;
+    mixer = new THREE.AnimationMixer(idle);
+    act.idle = mixer.clipAction(idle.animations[0]);
+    cur = act.idle;
+    cur.play();
+
+    say('walk.fbx yuklanmoqda...');
+    const walk = await loadFBX('walk.fbx');
+    act.walk = mixer.clipAction(walk.animations[0]);
+
+    say('run.fbx yuklanmoqda...');
+    const run = await loadFBX('run.fbx');
+    act.run = mixer.clipAction(run.animations[0]);
+
+    say('Tayyor! Chap pastdagi joystik bilan yur. Kuchli tortsang yuguradi.');
+    setTimeout(() => info.style.display = 'none', 5000);
+  } catch (e) {
+    say('Xato: ' + e.message + ' (fayl nomlari kichik harfda: idle.fbx, walk.fbx, run.fbx)');
+  }
+})();
+
+function play(n) {
+  if (!act[n] || cur === act[n]) return;
+  act[n].reset().play();
+  cur.crossFadeTo(act[n], 0.25, false);
+  cur = act[n];
+}
+
+// ---------- Boshqaruv: joystick (telefon) ----------
+let jx = 0, jy = 0;
+const joy = document.getElementById('joy');
+const knob = document.getElementById('knob');
+const R = 70; // joystick radiusi
+let joyId = null;
+
+function joyMove(e) {
+  const b = joy.getBoundingClientRect();
+  let dx = e.clientX - (b.left + b.width / 2);
+  let dy = e.clientY - (b.top + b.height / 2);
+  const len = Math.hypot(dx, dy);
+  if (len > R) { dx = dx / len * R; dy = dy / len * R; }
+  jx = dx / R; jy = dy / R;
+  knob.style.transform = `translate(${dx}px,${dy}px)`;
+}
+function joyEnd() {
+  joyId = null; jx = 0; jy = 0;
+  knob.style.transform = 'translate(0,0)';
+}
+joy.addEventListener('pointerdown', e => { joyId = e.pointerId; joy.setPointerCapture(joyId); joyMove(e); });
+joy.addEventListener('pointermove', e => { if (e.pointerId === joyId) joyMove(e); });
+joy.addEventListener('pointerup', joyEnd);
+joy.addEventListener('pointercancel', joyEnd);
+
+// ---------- Boshqaruv: klaviatura (kompyuter) ----------
+const keys = {};
+addEventListener('keydown', e => keys[e.key.toLowerCase()] = true);
+addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+// ---------- Asosiy sikl ----------
+const clock = new THREE.Clock();
+const camOffset = new THREE.Vector3(0, 4, 7);
+const forward = new THREE.Vector3(0, 0, 1);
+const tmpQ = new THREE.Quaternion();
+const dir = new THREE.Vector3();
+
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  if (player) {
+    let x = jx, z = jy;
+    let fast = false;
+
+    // klaviatura bo'lsa, unga ustunlik
+    const kx = (keys['d'] || keys['arrowright'] ? 1 : 0) - (keys['a'] || keys['arrowleft'] ? 1 : 0);
+    const kz = (keys['s'] || keys['arrowdown'] ? 1 : 0) - (keys['w'] || keys['arrowup'] ? 1 : 0);
+    if (kx || kz) { x = kx; z = kz; fast = !!keys['shift']; }
+
+    const mag = Math.min(Math.hypot(x, z), 1);
+    if (mag > 0.15) {
+      dir.set(x, 0, z).normalize();
+      const run = fast || mag > 0.75;
+      const speed = run ? 6 : 2.2;
+      player.position.addScaledVector(dir, speed * dt);
+      tmpQ.setFromUnitVectors(forward, dir);
+      player.quaternion.slerp(tmpQ, Math.min(10 * dt, 1));
+      play(run ? 'run' : 'walk');
+    } else {
+      play('idle');
+    }
+
+    cam.position.lerp(player.position.clone().add(camOffset), Math.min(5 * dt, 1));
+    cam.lookAt(player.position.x, 1.2, player.position.z);
+    sun.position.set(player.position.x + 10, 20, player.position.z + 10);
+    sun.target.position.copy(player.position);
+    sun.target.updateMatrixWorld();
+  } else {
+    cam.position.set(0, 3, 6);
+    cam.lookAt(0, 1, 0);
+  }
+
+  mixer?.update(dt);
+  renderer.render(scene, cam);
+});
+</script>
+</body>
+</html>
